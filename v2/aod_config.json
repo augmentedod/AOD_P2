@@ -1,0 +1,6 @@
+{
+  "persona": "confident-jarvis",
+  "local_model": "llama3",
+  "cloud_model": "TinyLlama/TinyLlama-1.1B-Chat-v1.0",
+  "fallback_triggers": ["i don't know", "not sure", "error", "unknown"]
+}
