@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>AOD — Task Monitor</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#0b1220; --panel:#07111a; --muted:#8ea7bf; --accent:#60a5fa; --danger:#ef4444; --card:#0f1724;
+  }
+  *{box-sizing:border-box;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,"Helvetica Neue",Arial}
+  html,body{height:100%;margin:0;background:linear-gradient(180deg,#06101a 0%, #071724 100%);color:#e6eef8}
+  header{display:flex;align-items:center;justify-content:space-between;padding:18px 20px;border-bottom:1px solid rgba(255,255,255,0.03)}
+  h1{font-size:18px;margin:0}
+  .sub{font-size:13px;color:var(--muted)}
+  #wrap{display:grid;grid-template-columns:360px 1fr;gap:14px;padding:16px;max-width:1200px;margin:18px auto;width:calc(100% - 40px)}
+  aside{background:var(--panel);border:1px solid rgba(255,255,255,0.03);padding:12px;border-radius:10px}
+  main{background:linear-gradient(180deg, rgba(255,255,255,0.01), transparent);border-radius:10px;padding:12px;border:1px solid rgba(255,255,255,0.03)}
+  .controls{display:flex;gap:8px;margin-bottom:10px}
+  .controls input{flex:1;padding:10px;border-radius:8px;border:1px solid rgba(255,255,255,0.04);background:transparent;color:inherit}
+  .btn{background:var(--accent);color:#042638;border:0;padding:8px 10px;border-radius:8px;font-weight:600;cursor:pointer}
+  .btn.warn{background:var(--danger);color:white}
+  .task{display:flex;align-items:flex-start;gap:12px;padding:10px;border-radius:8px;background:var(--card);border:1px solid rgba(255,255,255,0.02);margin-bottom:10px}
+  .task .meta{font-size:12px;color:var(--muted);margin-top:6px}
+  .task .left{flex:1}
+  .task pre{white-space:pre-wrap;background:transparent;border-radius:6px;padding:4px;margin:6px 0 0 0;font-size:13px;color:#d7eefc}
+  .task .actions{display:flex;flex-direction:column;gap:8px}
+  .pill{display:inline-block;padding:6px 8px;border-radius:999px;background:rgba(255,255,255,0.03);font-size:12px;color:var(--muted)}
+  footer{padding:12px;text-align:center;color:var(--muted);font-size:13px}
+  @media (max-width:900px){#wrap{grid-template-columns:1fr;}}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>AOD — Task Monitor</h1>
+    <div class="sub">Realtime task view • Cancel tasks with one click</div>
+  </div>
+  <div class="sub" id="status">connecting…</div>
+</header>
+
+<div id="wrap">
+  <aside>
+    <div style="margin-bottom:8px"><strong>Quick helpers</strong></div>
+    <div class="controls">
+      <input id="task-filter" placeholder="filter task id or meta (press Enter)"/>
+      <button class="btn" id="clear-filter">Clear</button>
+    </div>
+    <div style="margin-top:8px;font-size:13px;color:var(--muted)">Tip: paste the ENQ-ID in the filter to find one task quickly.</div>
+    <hr style="margin:12px 0;border:0;border-top:1px solid rgba(255,255,255,0.02)"/>
+    <div style="font-size:13px;color:var(--muted)"><strong>Local</strong><div style="margin-top:8px">Open <code>http://127.0.0.1:8766/</code> in your browser. The Cancel button sends a request to AOD to cancel the task.</div></div>
+  </aside>
+
+  <main>
+    <div id="list"></div>
+    <div id="empty" class="sub" style="margin-top:16px">No tasks yet — enqueue something in AOD terminal to see it here.</div>
+  </main>
+</div>
+
+<footer>Built-in task monitor • Click Cancel to request cancellation. <span id="ver" style="margin-left:8px;color:var(--muted)">v1</span></footer>
+
+<script>
+const ws = new WebSocket("ws://127.0.0.1:8765/ws");
+const list = document.getElementById('list');
+const empty = document.getElementById('empty');
+const statusEl = document.getElementById('status');
+const tasks = {}; // id -> node
+
+function niceId(id){ return id ? id.split('-')[0] : '' }
+
+function makeTaskEl(id){
+  const el = document.createElement('div');
+  el.className = 'task';
+  el.innerHTML = `
+    <div class="left">
+      <div><strong id="t-${id}">${niceId(id)} <span class="pill" id="p-${id}"></span></strong></div>
+      <div class="meta" id="m-${id}"></div>
+      <pre id="b-${id}"></pre>
+    </div>
+    <div class="actions">
+      <button id="c-${id}" class="btn warn">Cancel</button>
+      <div class="meta" id="s-${id}"></div>
+    </div>
+  `;
+  // attach cancel
+  el.querySelector(`#c-${id}`).addEventListener('click', () => {
+    el.querySelector(`#c-${id}`).disabled = true;
+    // WS cancel
+    ws.send(JSON.stringify({type:'cancel', task_id:id}));
+    // also call HTTP cancel as fallback
+    fetch('/cancel', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({task_id:id})})
+      .then(r=>r.json()).then(j=>{
+        // no-op; UI updated via event stream
+      }).catch(()=>{/*ignore*/});
+  });
+  return el;
+}
+
+function ensureEl(id){
+  if(tasks[id]) return tasks[id];
+  const el = makeTaskEl(id);
+  list.prepend(el);
+  tasks[id] = el;
+  empty.style.display = 'none';
+  return el;
+}
+
+function updateFromEvent(e){
+  if(!e) return;
+  const t = e.type;
+  if(t === 'bridge_connected'){ statusEl.innerText = 'bridge ready'; return; }
+  const id = e.task_id;
+  if(!id) return;
+  const el = ensureEl(id);
+  const meta = el.querySelector(`#m-${id}`);
+  const body = el.querySelector(`#b-${id}`);
+  const state = el.querySelector(`#s-${id}`);
+  const pill = el.querySelector(`#p-${id}`);
+
+  if(t === 'task_enqueued'){
+    pill.innerText = 'queued';
+    meta.innerText = `plan_len=${e.plan_len || '?'} ${e.metadata ? JSON.stringify(e.metadata) : ''}`;
+    body.innerText = 'enqueued';
+    state.innerText = 'queued';
+  } else if(t === 'task_started'){
+    pill.innerText = 'running';
+    state.innerText = 'running';
+    body.innerText = 'started';
+  } else if(t === 'task_progress'){
+    const r = e.step_result || e.step || e.progress || '';
+    try{ body.innerText = JSON.stringify(r, null, 2); }catch(_){ body.innerText = String(r); }
+    state.innerText = `step ${e.step_index || '?'}`;
+  } else if(t === 'task_finished'){
+    pill.innerText = 'finished';
+    state.innerText = 'finished';
+    try{ body.innerText = JSON.stringify(e.result, null, 2); }catch(_){ body.innerText = String(e.result); }
+    el.querySelector(`#c-${id}`).disabled = true;
+  } else if(t === 'task_cancel_requested'){
+    state.innerText = 'cancel requested';
+  } else if(t === 'task_cancelled' || t === 'task_cancelled_postrun'){
+    pill.innerText = 'cancelled';
+    state.innerText = 'cancelled';
+    el.querySelector(`#c-${id}`).disabled = true;
+  } else if(t === 'task_removed_from_queue'){
+    pill.innerText = 'removed';
+    state.innerText = 'removed';
+    el.querySelector(`#c-${id}`).disabled = true;
+  } else {
+    // show raw
+    try{ body.innerText = JSON.stringify(e, null, 2); }catch(_){ body.innerText = String(e); }
+  }
+}
+
+ws.addEventListener('open', ()=>{ statusEl.innerText = 'ws connected' });
+ws.addEventListener('message', ev=>{
+  try{
+    const data = JSON.parse(ev.data);
+    updateFromEvent(data);
+  }catch(e){ console.warn('bad', e) }
+});
+ws.addEventListener('close', ()=>{ statusEl.innerText = 'ws disconnected' });
+
+document.getElementById('clear-filter').onclick = ()=>{ document.getElementById('task-filter').value=''; }
+
+document.getElementById('task-filter').addEventListener('keydown', (ev)=>{
+  if(ev.key === 'Enter'){
+    const q = ev.target.value.trim().toLowerCase();
+    if(!q) return;
+    // highlight tasks that match
+    Object.keys(tasks).forEach(id=>{
+      const n = tasks[id];
+      if(id.includes(q) || (n.querySelector(`#m-${id}`) && n.querySelector(`#m-${id}`).innerText.toLowerCase().includes(q))){
+        n.style.border = '1px solid rgba(96,165,250,0.7)';
+        n.scrollIntoView({behavior:'smooth',block:'center'});
+      } else {
+        n.style.border = '1px solid rgba(255,255,255,0.02)';
+      }
+    });
+  }
+});
+</script>
+</body>
+</html>

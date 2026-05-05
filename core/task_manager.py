@@ -271,9 +271,9 @@ class TaskManager:
                 self._queue.task_done()
                 continue
 
-            # run the task in a wrapper so we can cancel it via running_wrappers
+            
             wrapper = asyncio.create_task(self._run_task_wrapper(task, worker_index))
-            # attach original task object to wrapper so external canceler can set its cancel_flag
+           
             try:
                 wrapper._task_obj = task
             except Exception:

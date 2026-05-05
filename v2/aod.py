@@ -13,6 +13,13 @@ from memory_sqlite import (
 from intent_router import route_intent
 from voice import speak, listen_once
 
+# Ensure WS/HTTP bridge import at top-level so starting the bridge is reliable
+try:
+    from core.ws_http_bridge import start_ws_http_bridge
+except Exception:
+    # will attempt to import later if unavailable; keep runtime robust
+    start_ws_http_bridge = None
+
 # Try optional settings loader
 try:
     from settings import SETTINGS
@@ -262,6 +269,18 @@ async def _run_multitask_cli():
 
     await tm.start()
 
+    # start the WS+HTTP bridge for UI & cancel (non-blocking)
+    try:
+        # prefer top-level import if available, otherwise try dynamic import
+        if start_ws_http_bridge is None:
+            from core.ws_http_bridge import start_ws_http_bridge as _dynamic_bridge
+            asyncio.create_task(_dynamic_bridge(tm, host="127.0.0.1", http_port=8766))
+        else:
+            asyncio.create_task(start_ws_http_bridge(tm, host="127.0.0.1", http_port=8766))
+        print("UI bridge started → http://127.0.0.1:8766")
+    except Exception as e:
+        print(f"⚠️ UI bridge failed to start: {e}")
+
     print(BANNER)
     print("AOD Multitask Mode Active — type 'help' for commands. Type exit/quit to stop.\n")
 
@@ -275,6 +294,17 @@ async def _run_multitask_cli():
             if not raw:
                 continue
             raw_l = raw.lower()
+
+            # --- FORCE DEMO ENQUEUE SNIPPET ---
+            # If user types LONG_TEST or DETERMINISTIC_TEST, always enqueue and print ENQ-ID for demo/cancel
+            if any(k in raw.upper() for k in ("LONG_TEST", "DETERMINISTIC_TEST")):
+                try:
+                    task_id = await tm.enqueue([{"type": "prompt", "prompt": raw}], priority=10, metadata={"forced_demo": True})
+                    print(f"[ENQ-ID] {task_id}")
+                except Exception as e:
+                    print(f"⚠️ forced enqueue failed: {e}")
+                continue
+            # --- END FORCE SNIPPET ---
 
             # Exit / Help handled locally (no need to enqueue)
             if raw_l in ("exit", "quit"):
@@ -529,7 +559,13 @@ async def _run_multitask_cli():
                                         meta["est_cost_usd"] = est
                                     except Exception:
                                         pass
-                                await tm.enqueue(core_prompt if prov else raw, priority=50, metadata=meta)
+                                # enqueue and show immediate ENQ-ID
+                                try:
+                                    task_id = await tm.enqueue(core_prompt if prov else raw, priority=50, metadata=meta)
+                                    print(f"[ENQ-ID] {task_id}")
+                                except Exception:
+                                    # fallback direct hybrid call to keep behavior if enqueue fails
+                                    print(ask_hybrid(raw) + "\n")
                             except Exception:
                                 # fallback direct hybrid call to keep behavior if enqueue fails
                                 print(ask_hybrid(raw) + "\n")
@@ -573,7 +609,12 @@ async def _run_multitask_cli():
                 if metadata.get("force"):
                     priority = 10
 
-                await tm.enqueue(enqueue_text, priority=priority, metadata=metadata)
+                # enqueue and print immediate ENQ-ID so user can cancel reliably
+                try:
+                    task_id = await tm.enqueue(enqueue_text, priority=priority, metadata=metadata)
+                    print(f"[ENQ-ID] {task_id}")
+                except Exception as e:
+                    print(f"⚠️ Enqueue failed: {e}\n")
             except Exception as e:
                 print(f"⚠️ Enqueue failed: {e}\n")
 
