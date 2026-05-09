@@ -1,4 +1,49 @@
-requests
-beautifulsoup4
-networkx
-playwright
+# AOD — Python Dependencies
+# Install: pip install -r requirements.txt
+
+# ── Core ──────────────────────────────────────────────
+requests>=2.31.0
+python-dotenv>=1.0.0
+
+# ── Web / Search ──────────────────────────────────────
+beautifulsoup4>=4.12.0        # HTML parsing for DDG fallback
+
+# ── Memory ────────────────────────────────────────────
+# SQLite is stdlib — no pip install needed
+
+# ── Async / WebSocket UI Bridge ───────────────────────
+aiohttp>=3.9.0                # WS + HTTP bridge server
+
+# ── Voice ─────────────────────────────────────────────
+pyttsx3>=2.90                 # TTS (basic, works offline)
+# Optional upgrades:
+# TTS>=0.22.0                 # Coqui TTS (natural voice, voice cloning)
+# sounddevice>=0.4.6          # For Vosk STT microphone input
+
+# ── Logging ───────────────────────────────────────────
+loguru>=0.7.0
+
+# ── Testing ───────────────────────────────────────────
+pytest>=7.4.0
+
+# ── Optional: Image Processing ────────────────────────
+# Pillow>=10.0.0              # Basic image editing
+# opencv-python>=4.8.0        # Advanced processing
+# rembg>=2.0.50               # Background removal (AI-based)
+
+# ── Optional: Image Generation ────────────────────────
+# torch>=2.0.0                # Required for Stable Diffusion
+# diffusers>=0.24.0           # Stable Diffusion pipeline
+# transformers>=4.35.0        # HuggingFace models
+# accelerate>=0.24.0          # Speed up inference
+
+# ── Optional: Browser Automation ──────────────────────
+# playwright>=1.40.0          # For agents/web_agent.py Playwright version
+
+# ── Optional: Network Graph ───────────────────────────
+# networkx>=3.0               # Used in original requirements
+
+# Notes:
+# - Ollama must be installed separately: https://ollama.ai
+# - Vosk model must be downloaded manually to models/vosk-en/
+# - GROQ_API_KEY must be set in v2/.env (free at console.groq.com)
